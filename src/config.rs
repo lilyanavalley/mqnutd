@@ -1,4 +1,8 @@
+
+use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
+use crate::{ DIRECTORIES_QUALIFIER, DIRECTORIES_ORGANIZATION, DIRECTORIES_APPLICATION };
+
 
 /// Daemon operating mode.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -80,7 +84,21 @@ pub struct PlanConfig {
     /// (e.g. `["LB"]` for low-battery).
     #[serde(default = "default_trigger_statuses")]
     pub trigger_statuses: Vec<String>,
+    /// Prevent mqnutd-initiated shutdown when a plan is in effect and this many shutdowns were previously initiated before.
+    // * This only takes effect if:
+    // *   - this machine restarted in conditions that trigger this plan again,
+    // *   - the value of this 'backoff' count is exceeded.
+    #[serde(default = "default_backoff_counter")]
+    pub backoff_counter: usize,
+    /// Prevent mqnutd-initiated shutdown when a plan is in effect and this much time hasn't elapsed yet since self run time.
+    // * This only takes effect if:
+    // *   - this machine restarted in conditions that trigger this plan again,
+    // *   - the value of this 'backoff' time is NOT exceeded.
+    #[serde(default = "default_backoff_delay")]
+    pub backoff_delay: usize
 }
+
+// TODO: Consider rewriting the following defaults into one Default trait.
 
 fn default_charge_threshold() -> f32 {
     20.0
@@ -88,6 +106,14 @@ fn default_charge_threshold() -> f32 {
 
 fn default_trigger_statuses() -> Vec<String> {
     vec!["LB".to_string()]
+}
+
+fn default_backoff_counter() -> usize {
+    1 // 1 shutdown
+}
+
+fn default_backoff_delay() -> usize {
+    180 // 3 minutes
 }
 
 /// How to perform the shutdown action.
@@ -145,6 +171,51 @@ pub struct Config {
     pub daemon: DaemonConfig,
 }
 
+impl Config {
+
+    pub const POSSIBLE_CONFIG_PATHS: [&str; 2] = [
+        "config.toml", // same directory as the executable, likely for testing purposes.
+        "/etc/mqnutd/config.toml"
+    ];
+
+    /// Traverse some of the locations that a config could exist...
+    /// 
+    /// This method decides *one* path, and only the most-preferred one. This could be in `/etc`, it could also be in
+    /// the user's local home directory... The precedence is that the following right-hand side overrides the 
+    /// left-hand side: `system-level` -> `user-level`. Additionally, this method checks for a config file next to 
+    /// the executable, which is the same priority as `system-level`.
+    pub fn config_path_traversal() -> Option<PathBuf> {
+
+        let mut decided_path: Option<PathBuf> = Option::None;
+
+        // * If a system-level config file exists, use that.
+        for possible_paths in Self::POSSIBLE_CONFIG_PATHS {
+            if std::fs::exists(possible_paths).is_ok_and(|exists| exists == true) {
+                decided_path = Some(PathBuf::from(possible_paths))
+            }
+        }
+
+        // * If there are existing config files for the local user...
+        if let Some(directories) = directories::ProjectDirs::from(
+            DIRECTORIES_QUALIFIER, DIRECTORIES_ORGANIZATION, DIRECTORIES_APPLICATION
+        ) {
+            let mut user_path = directories.config_local_dir().to_path_buf();
+            user_path.push(Self::POSSIBLE_CONFIG_PATHS[0]);
+            // * Check the file exists
+            if std::fs::exists(user_path.as_path()).is_ok_and(|exists| exists == true) {
+                decided_path = Some(user_path.to_path_buf()); // * Use them.
+            }
+        }
+
+        decided_path
+
+    }
+
+}
+
+// I didn't add this to the impl of Config because I don't know if `#[serde(default = "default_daemon")]` can read
+// methods like that.
+// TODO: ^^^^^^^ can I?
 fn default_daemon() -> DaemonConfig {
     DaemonConfig {
         poll_interval_secs: default_poll_interval(),

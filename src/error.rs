@@ -8,6 +8,9 @@ pub enum Error {
     #[error("TOML parse error: {0}")]
     Toml(#[from] toml::de::Error),
 
+    #[error("TOML serialization error: {0}")]
+    TomlSer(#[from] toml::ser::Error),
+
     #[error("MQTT error: {0}")]
     Mqtt(#[from] rumqttc::ClientError),
 
@@ -23,7 +26,8 @@ pub enum Error {
     #[error("Executor command is empty")]
     EmptyCommand,
 
-
+    #[error("No suitable cache directory found")]
+    NoCacheDir,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

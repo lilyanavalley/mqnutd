@@ -1,7 +1,9 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rumqttc::{AsyncClient, LastWill, MqttOptions, QoS};
+use tracing::debug;
 
+use crate::backoff::BackoffDatabase;
 use crate::config::Config;
 use crate::error::Result;
 use crate::executor;
@@ -13,6 +15,7 @@ use crate::nut;
 /// optionally executes the plan if the local machine's own shutdown conditions
 /// are met.
 pub async fn run(config: &Config) -> Result<()> {
+    let stopwatch = Instant::now();
     let nut_cfg = config.nut.as_ref().ok_or(crate::error::Error::NutConfigMissing)?;
     let mqtt_cfg = &config.mqtt;
     let topics = &config.topics;
@@ -93,7 +96,7 @@ pub async fn run(config: &Config) -> Result<()> {
                 }
 
                 // Evaluate plan — shut down this machine too if conditions are met.
-                if !shutdown_triggered && should_shutdown(&status, plan) {
+                if !shutdown_triggered && should_shutdown(&status, stopwatch, plan)? {
                     tracing::warn!(
                         status = %status.status,
                         charge = status.charge,
@@ -117,11 +120,34 @@ pub async fn run(config: &Config) -> Result<()> {
 }
 
 /// Returns `true` when the UPS status warrants a shutdown per the plan.
-fn should_shutdown(status: &nut::UpsStatus, plan: &crate::config::PlanConfig) -> bool {
+fn should_shutdown(
+    status: &nut::UpsStatus,
+    stopwatch: Instant,
+    plan: &crate::config::PlanConfig,
+) -> Result<bool> {
+    // Check wants.
     // Immediate trigger statuses (e.g. LB = low battery).
-    if status.has_trigger(&plan.trigger_statuses) {
-        return true;
+    let mut wants_shutdown = status.has_trigger(&plan.trigger_statuses);
+    if !wants_shutdown {
+        // Skipped if we already know we want to shutdown.
+        // Check if we're on battery and the threshold is met.
+        wants_shutdown = status.is_on_battery() && status.charge < plan.charge_threshold
     }
-    // On battery AND charge below threshold.
-    status.is_on_battery() && status.charge < plan.charge_threshold
+
+    debug!(wants_shutdown);
+
+    if !wants_shutdown {
+        return Ok(false);
+    }
+
+    // Load or create backoff database
+    let mut database = match BackoffDatabase::load() {
+        Ok(db) => db,
+        Err(_) => BackoffDatabase::new(plan),
+    };
+
+    // Check if we should prevent the shutdown based on backoff logic
+    let should_prevent = database.should_prevent_shutdown(plan, stopwatch)?;
+
+    Ok(!should_prevent)
 }
