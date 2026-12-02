@@ -55,6 +55,14 @@ charge_threshold = 20.0
 # "LB" = low battery (reported by NUT when the battery is critically low).
 trigger_statuses = ["LB"]
 
+# When a shutdown is initiated and for any reason the machine comes back up afterwards, how many power cycles should stop mqnutd from attempting to power-off this machine again?
+# This only takes effect *if* a shutdown has been previously initiated, and the UPS reports statuses that would otherwise trigger another shutdown.
+# The default is 1 shutdown. After this 1, no further shutdowns are allowed *unless the UPS reports a status that no longer triggers mqnutd*, resetting state and arming itself again.
+backoff_counter = 1 # one power-off event
+
+# When a shutdown is initianed and the machine comes back up afterwards, how much time in seconds should elapse *before* mqnutd can consider arming itself again?
+# This allows the system administrator some grace time to perform any actions (such as disabling mqnutd) that may be desirable if this machine comes back up during a power outage and in conditions where mqnutd considers its plan in effect.
+backoff_delay = 130 # three minutes
 
 # ── Shutdown executor ─────────────────────────────────────────────────────────
 #

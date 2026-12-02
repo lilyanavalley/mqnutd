@@ -1,14 +1,21 @@
+
 use std::path::PathBuf;
-
 use clap::Parser;
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{prelude::*, filter::LevelFilter, EnvFilter, Layer};
+use sentry::integrations::tracing::{LogLayer, SpanLayer};
 
+mod backoff;
 mod config;
 mod error;
 mod executor;
 mod nut;
 mod publisher;
 mod subscriber;
+
+
+pub const DIRECTORIES_QUALIFIER: &str = "dev.lilyvalley.mqnutd";
+pub const DIRECTORIES_ORGANIZATION: &str = "lilyanavalley";
+pub const DIRECTORIES_APPLICATION: &str = "mqnutd";
 
 /// MQTT connector for NUT protocol — lightweight UPS power-outage shutdown daemon.
 #[derive(Parser, Debug)]
@@ -21,11 +28,17 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+
+    let _guard = sentry::init(
+        sentry::ClientOptions::new()
+        .dsn("https://abf5174daafe11af9b6902b2fe4856b6@o246148.ingest.us.sentry.io/4512472649826304")
+        .traces_sample_rate(0.5)
+    );
+
     // Initialise logging (RUST_LOG controls verbosity, default: info).
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+    tracing_subscriber::registry()
+        .with(SpanLayer::new().with_filter(LevelFilter::INFO))
+        .with(LogLayer::new().with_filter(LevelFilter::ERROR))
         .init();
 
     let args = Args::parse();
